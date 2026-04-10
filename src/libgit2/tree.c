@@ -1035,6 +1035,131 @@ static int tree_walk(
 	return error;
 }
 
+typedef struct {
+	const git_tree *tree;
+	char *path;
+	bool free_tree;
+} tree_walk_bfs_entry;
+
+static void tree_walk_bfs_entry_free(tree_walk_bfs_entry *e)
+{
+	if (e == NULL)
+		return;
+	if (e->free_tree)
+		git_tree_free((git_tree *)e->tree);
+	git__free(e->path);
+	git__free(e);
+}
+
+static int tree_walk_bfs(
+	const git_tree *tree,
+	git_treewalk_cb callback,
+	void *payload)
+{
+	git_vector queue = GIT_VECTOR_INIT;
+	tree_walk_bfs_entry *current = NULL;
+	size_t head = 0;
+	int error = 0;
+
+	current = git__malloc(sizeof(tree_walk_bfs_entry));
+	GIT_ERROR_CHECK_ALLOC(current);
+
+	current->tree = tree;
+	current->path = git__strdup("");
+	current->free_tree = false;
+	GIT_ERROR_CHECK_ALLOC(current->path);
+
+	if ((error = git_vector_insert(&queue, current)) < 0) {
+		tree_walk_bfs_entry_free(current);
+		git_vector_dispose(&queue);
+		return error;
+	}
+	current = NULL;
+
+	while (head < git_vector_length(&queue)) {
+		size_t i;
+		const git_tree_entry *entry;
+
+		current = git_vector_get(&queue, head++);
+
+		git_array_foreach(current->tree->entries, i, entry) {
+			error = callback(current->path, entry, payload);
+
+			if (error < 0) {
+				git_error_set_after_callback_function(
+					error, "git_tree_walk");
+				goto cleanup;
+			}
+
+			if (error > 0) {
+				error = 0;
+				continue;
+			}
+
+			if (git_tree_entry__is_tree(entry)) {
+				git_tree *subtree;
+				git_str new_path = GIT_STR_INIT;
+				tree_walk_bfs_entry *new_entry;
+
+				error = git_tree_lookup(
+					&subtree,
+					current->tree->object.repo,
+					&entry->oid);
+				if (error < 0)
+					goto cleanup;
+
+				git_str_puts(&new_path, current->path);
+				git_str_puts(&new_path, entry->filename);
+				git_str_putc(&new_path, '/');
+
+				if (git_str_oom(&new_path)) {
+					git_tree_free(subtree);
+					error = -1;
+					goto cleanup;
+				}
+
+				new_entry = git__malloc(
+					sizeof(tree_walk_bfs_entry));
+				if (!new_entry) {
+					git_str_dispose(&new_path);
+					git_tree_free(subtree);
+					error = -1;
+					goto cleanup;
+				}
+
+				new_entry->tree = subtree;
+				new_entry->path = git_str_detach(&new_path);
+				new_entry->free_tree = true;
+
+				if ((error = git_vector_insert(
+					&queue, new_entry)) < 0) {
+					tree_walk_bfs_entry_free(new_entry);
+					goto cleanup;
+				}
+			}
+		}
+
+		tree_walk_bfs_entry_free(current);
+		queue.contents[head - 1] = NULL;
+		current = NULL;
+	}
+
+cleanup:
+	for (; head <= git_vector_length(&queue); head++) {
+		tree_walk_bfs_entry *e;
+
+		if (head == 0)
+			continue;
+
+		e = git_vector_get(&queue, head - 1);
+		tree_walk_bfs_entry_free(e);
+	}
+
+	git_vector_dispose(&queue);
+
+	return error;
+}
+
 int git_tree_walk(
 	const git_tree *tree,
 	git_treewalk_mode mode,
@@ -1043,6 +1168,9 @@ int git_tree_walk(
 {
 	int error = 0;
 	git_str root_path = GIT_STR_INIT;
+
+	if (mode == GIT_TREEWALK_BFS)
+		return tree_walk_bfs(tree, callback, payload);
 
 	if (mode != GIT_TREEWALK_POST && mode != GIT_TREEWALK_PRE) {
 		git_error_set(GIT_ERROR_INVALID, "invalid walking mode for tree walk");

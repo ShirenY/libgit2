@@ -397,11 +397,13 @@ typedef int GIT_CALLBACK(git_treewalk_cb)(
 /** Tree traversal modes */
 typedef enum {
 	GIT_TREEWALK_PRE = 0, /* Pre-order */
-	GIT_TREEWALK_POST = 1 /* Post-order */
+	GIT_TREEWALK_POST = 1, /* Post-order */
+	GIT_TREEWALK_BFS = 2 /* Breadth-first */
 } git_treewalk_mode;
 
 /**
- * Traverse the entries in a tree and its subtrees in post or pre order.
+ * Traverse the entries in a tree and its subtrees in pre order, post order,
+ * or breadth-first order.
  *
  * The entries will be traversed in the specified order, children subtrees
  * will be automatically loaded as required, and the `callback` will be
@@ -409,10 +411,14 @@ typedef enum {
  * the entry data itself.
  *
  * If the callback returns a positive value, the passed entry will be
- * skipped on the traversal (in pre mode). A negative value stops the walk.
+ * skipped on the traversal (in pre and breadth-first modes). A negative
+ * value stops the walk.
+ *
+ * In breadth-first mode, all entries at each depth level are visited
+ * before entries at the next depth level.
  *
  * @param tree The tree to walk
- * @param mode Traversal mode (pre or post-order)
+ * @param mode Traversal mode (pre-order, post-order, or breadth-first)
  * @param callback Function to call on each tree entry
  * @param payload Opaque pointer to be passed on each callback
  * @return 0 or an error code
